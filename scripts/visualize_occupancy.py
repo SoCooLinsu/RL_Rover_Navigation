@@ -59,9 +59,10 @@ class OccupancyVisualizer:
             if goal_info is not None:
                 dist = goal_info[env_idx, 0].item()
                 angle = goal_info[env_idx, 1].item()
-                l_vel = goal_info[env_idx, 2].item()
-                r_vel = goal_info[env_idx, 3].item()
-                self.info_text.set_text(f"Goal Distance: {dist:.2f}m\nGoal Angle: {angle:.1f}°\nl_w_vel: {l_vel:.1f}rad/s\nr_w_vel: {r_vel:.1f}rad/s")
+                angle_diff = goal_info[env_idx, 2].item()
+                l_vel = goal_info[env_idx, 3].item()
+                r_vel = goal_info[env_idx, 4].item()
+                self.info_text.set_text(f"Goal Distance: {dist:.2f}m\nGoal Angle: {angle:.1f}rad\nGoal diff: {angle_diff:.1f}rad\nl_w_vel: {l_vel:.1f}rad/s\nr_w_vel: {r_vel:.1f}rad/s")
             
             self.fig.canvas.draw_idle()
             self.fig.canvas.flush_events()
@@ -89,9 +90,11 @@ def main():
 
             # --- 제자리 회전 액션 생성 ---
             # 첫 번째 바퀴(왼쪽)는 1.0, 두 번째 바퀴(오른쪽)는 -1.0
-            actions = torch.ones(env.action_space.shape, device=env.unwrapped.device)
-            actions[:, 0] = 2.0
-            actions[:, 1] = -2.0
+            # actions = torch.ones(env.action_space.shape, device=env.unwrapped.device)
+            # actions[:, 0] = 2.0
+            # actions[:, 1] = -2.0
+
+            actions = torch.zeros(env.action_space.shape, device=env.unwrapped.device)
             
             # 환경 스텝 진행
             obs, _, terminated, truncated, _ = env.step(actions)
@@ -104,9 +107,9 @@ def main():
                     full_obs = obs
 
                 # 1. 앞의 2개: goal_info (거리, 각도)
-                goal_info = full_obs[:, :4]
+                goal_info = full_obs[:, :5]
                 # 2. 뒤의 256개: occupancy_map
-                occ_map = full_obs[:, 4:]
+                occ_map = full_obs[:, 5:]
 
                 visualizer.update(occ_map, goal_info=goal_info)
                 last_update = time.time()

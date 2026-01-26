@@ -18,6 +18,8 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.envs.mdp import JointEffortActionCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
+from isaaclab.terrains import TerrainImporterCfg, TerrainGeneratorCfg
+import isaaclab.terrains as terrain_gen
 
 from . import mdp
 
@@ -31,6 +33,42 @@ from test.robots.jetbot import JETBOT_CONFIG
 # Scene definition
 ##
 
+CUSTOM_ROUGH_TERRAIN_CFG = TerrainGeneratorCfg(
+    size=(4.0, 4.0),
+    border_width=20.0,
+    num_rows=10,
+    num_cols=20,
+    horizontal_scale=0.1,
+    vertical_scale=0.005,
+    slope_threshold=0.75,
+    use_cache=False,
+    sub_terrains={
+        "flat": terrain_gen.MeshPlaneTerrainCfg(
+            proportion=0.3,
+        ),
+        "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
+            proportion=0.3,
+            slope_range=(0.0, 0.1745),  # 0 ~ 10 degrees
+            platform_width=2.0,
+            border_width=0.25,
+        ),
+        "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
+            proportion=0.2,
+            step_height_range=(0.0, 0.03),  # max 0.3m
+            step_width=0.3,
+            platform_width=3.0,
+            border_width=1.0,
+            holes=False,
+        ),
+        "wave_terrain": terrain_gen.HfWaveTerrainCfg(
+            proportion=0.2,
+            amplitude_range=(0.0, 0.1),  # max 0.3m amplitude
+            num_waves=4,
+            border_width=0.25,
+        ),
+    },
+)
+
 
 @configclass
 class TestSceneCfg(InteractiveSceneCfg):
@@ -42,7 +80,7 @@ class TestSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.GroundPlaneCfg(size=(100.0, 100.0)),
     )
     
-    # 조명 추가 (바닥이 더 밝게 보이도록)
+    # 조명 추가
     light = AssetBaseCfg(
         prim_path="/World/light",
         spawn=sim_utils.DistantLightCfg(color=(0.75, 0.75, 0.75), intensity=2000.0),
@@ -53,7 +91,7 @@ class TestSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot",
         spawn=JETBOT_CONFIG.spawn,
         init_state=ArticulationCfg.InitialStateCfg(
-            pos=(-1.0, 0.0, 0.05),
+            pos=(0.0, 0.0, 0.05),
             rot=(1.0, 0.0, 0.0, 0.0),
         ),
         actuators=JETBOT_CONFIG.actuators,
@@ -61,38 +99,24 @@ class TestSceneCfg(InteractiveSceneCfg):
 
     contact_sensor = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/chassis",
-        # filter_prim_paths_expr=["{ENV_REGEX_NS}/Obstacle_1", "{ENV_REGEX_NS}/Obstacle_2", "{ENV_REGEX_NS}/Obstacle_3", "{ENV_REGEX_NS}/Obstacle_4"],
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/Obstacle_2"],
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Obstacle_1", "{ENV_REGEX_NS}/Obstacle_2", "{ENV_REGEX_NS}/Obstacle_3"],
+        # filter_prim_paths_expr=["{ENV_REGEX_NS}/Obstacle_2"],
         update_period=0.0,
         history_length=3,
     )
-
-    # TestSceneCfg 클래스 내부에 추가
-    goal = RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/Goal",
-        spawn=sim_utils.SphereCfg(
-            radius=0.1,
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0)),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True, disable_gravity=True),
-            collision_props=None,
-        ),
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(1.0, 0.0, 0.1)),
-    )
-    '''
-    # 장애물 1 - 원기둥
-    obstacle_1 = AssetBaseCfg(
+    
+    obstacle_1 = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Obstacle_1",
         spawn=sim_utils.CylinderCfg(
-            radius=0.4,
-            height=1.0,
+            radius=0.3,
+            height=0.5,
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.2, 0.2)),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True, disable_gravity=True),
             collision_props=sim_utils.CollisionPropertiesCfg(),
         ),
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.25)),
     )
-    '''
-    # 장애물 2 - 박스
+    
     obstacle_2 = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Obstacle_2",
         spawn=sim_utils.CuboidCfg(
@@ -103,20 +127,20 @@ class TestSceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.25)),
     )
-    '''
+    
     # 장애물 3 - 원기둥
-    obstacle_3 = AssetBaseCfg(
+    obstacle_3 = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Obstacle_3",
-        spawn=sim_utils.CylinderCfg(
-            radius=0.2,
-            height=1.0,
+        spawn=sim_utils.CuboidCfg(
+            size=(0.4, 0.4, 0.5),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.2, 0.2, 0.8)),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True, disable_gravity=True),
             collision_props=sim_utils.CollisionPropertiesCfg(),
         ),
-        init_state=AssetBaseCfg.InitialStateCfg(pos=(2.0, 1.0, 0.5)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.25)),
     )
 
+    '''
     # 장애물 4 - 박스
     obstacle_4 = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Obstacle_4",
@@ -150,13 +174,16 @@ class ObservationsCfg:
     class PolicyCfg(ObsGroup):
         """Observations for policy group."""
 
-        # MLP total input Node : 260
-        # (1) goal position (2 dimensions)
-        goal_pos = ObsTerm(func=mdp.get_relative_goal_pos)
-        # (2) Current wheel velo (left, right)
+        # MLP total input Node : 261
+        # (1) goal position (Polar coordinate) (2 inputs)
+        radial = ObsTerm(func=mdp.distance_to_target_obs, params={"command_name": "pose_command"}, scale=1 / 6.0)
+        angular = ObsTerm(func=mdp.angle_to_target_obs, params={"command_name": "pose_command"}, scale=1 / torch.pi)
+        # (2) Heading error (1 input)
+        heading_error = ObsTerm(func=mdp.angle_diff_obs, params={"command_name": "pose_command"}, scale=1 / torch.pi)
+        # (3) Current wheel velo (left, right) (2 inputs)
         wheel_velocities = ObsTerm(func=mdp.joint_vel, scale=0.05)
-        # (2) occupancy map (16x16 = 256 dimensions)
-        occupancy_map = ObsTerm(func=mdp.occupancy_grid_map)
+        # (4) occupancy map (16x16 = 256 inputs)
+        occupancy_map = ObsTerm(func=mdp.occupancy_grid_map_obs)
 
         def __post_init__(self) -> None:
             self.enable_corruption = False
@@ -170,12 +197,63 @@ class ObservationsCfg:
 class EventCfg:
     """Configuration for events."""
 
-    # reset
-    reset_base = EventTerm(
-        func=mdp.reset_root_state_uniform,
+    rand_obstacle_1 = EventTerm(
+        func=mdp.reset_root_state_uniform_obstacle,
         mode="reset",
         params={
-            "pose_range": {"x": (0, 0.4), "y": (-1, 1), "yaw": (-3.14, 3.14)},
+            "pose_range": {"x": (-2.0, 2.0), "y": (-2.0, 2.0), "yaw": (-3.14, 3.14)},
+            "velocity_range": {
+                "x": (-0.0, 0.0),
+                "y": (-0.0, 0.0),
+                "z": (-0.0, 0.0),
+                "roll": (-0.0, 0.0),
+                "pitch": (-0.0, 0.0),
+                "yaw": (-0.0, 0.0),
+            },
+            "asset_cfg": SceneEntityCfg("obstacle_1"),
+        },
+    )
+
+    rand_obstacle_2 = EventTerm(
+        func=mdp.reset_root_state_uniform_obstacle,
+        mode="reset",
+        params={
+            "pose_range": {"x": (-2.0, 2.0), "y": (-2.0, 2.0), "yaw": (-3.14, 3.14)},
+            "velocity_range": {
+                "x": (-0.0, 0.0),
+                "y": (-0.0, 0.0),
+                "z": (-0.0, 0.0),
+                "roll": (-0.0, 0.0),
+                "pitch": (-0.0, 0.0),
+                "yaw": (-0.0, 0.0),
+            },
+            "asset_cfg": SceneEntityCfg("obstacle_2"),
+        },
+    )
+
+    rand_obstacle_3 = EventTerm(
+        func=mdp.reset_root_state_uniform_obstacle,
+        mode="reset",
+        params={
+            "pose_range": {"x": (-2.0, 2.0), "y": (-2.0, 2.0), "yaw": (-3.14, 3.14)},
+            "velocity_range": {
+                "x": (-0.0, 0.0),
+                "y": (-0.0, 0.0),
+                "z": (-0.0, 0.0),
+                "roll": (-0.0, 0.0),
+                "pitch": (-0.0, 0.0),
+                "yaw": (-0.0, 0.0),
+            },
+            "asset_cfg": SceneEntityCfg("obstacle_3"),
+        },
+    )
+
+    # reset
+    reset_base = EventTerm(
+        func=mdp.reset_root_state_uniform_avoid,
+        mode="reset",
+        params={
+            "pose_range": {"x": (-2.0, 2.0), "y": (-2.0, 2.0), "yaw": (-3.14, 3.14)},
             "velocity_range": {
                 "x": (-0.0, 0.0),
                 "y": (-0.0, 0.0),
@@ -188,30 +266,9 @@ class EventCfg:
         },
     )
 
-    reset_goal = EventTerm(
-        func=mdp.reset_root_state_uniform,
-        mode="reset",
-        params={
-            "pose_range": {"x": (-0.4, 0), "y": (-1, 1), "yaw": (-3.14, 3.14)},
-            "velocity_range": {
-                "x": (-0.0, 0.0),
-                "y": (-0.0, 0.0),
-                "z": (-0.0, 0.0),
-                "roll": (-0.0, 0.0),
-                "pitch": (-0.0, 0.0),
-                "yaw": (-0.0, 0.0),
-            },
-            "asset_cfg": SceneEntityCfg("goal"),
-        },
-    )
 
-    rand_obstacle = EventTerm(
-        func=mdp.randomize_obstacle_2_presence,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("obstacle_2"),
-        },
-    )
+#Params
+success_params = {"command_name": "pose_command", "threshold": 0.1, 'heading_threshold': 0.1, 'vel_threshold': 1.0}
 
 
 @configclass
@@ -220,12 +277,18 @@ class RewardsCfg:
 
     # Reward 1 : progress
     progress_Rew = RewTerm(func=mdp.progress_reward, weight=1.0)
-    # Reward 2 : reaching the goal
-    success_Rew = RewTerm(func=mdp.is_success, weight=60.0, params={"threshold": 0.2})
+    # Reward 2 : heading reward
+    angle_Rew = RewTerm(func=mdp.angle_to_goal_reward, weight=1.0, params={"command_name": "pose_command"})
+    # Reward 3 : slow
+    stop_Rew = RewTerm(func=mdp.stopping_reward, weight=1.0, params={"command_name": "pose_command", "threshold": 0.2})
+    # Reward 4 : reaching the goal
+    success_Rew = RewTerm(func=mdp.is_success, weight=220.0, params=success_params)
     # Penalty 1 : Collision
     collision_Rew = RewTerm(func=mdp.is_collision, weight=-36.0, params={"threshold": 1.0})
     # Penalty 2 : Time_out
     timeout_Rew = RewTerm(func=mdp.time_out, weight=-36.0)
+
+    # yawrate_Rew = RewTerm(func=mdp.wheel_velocity_difference_penalty, weight=-0.005)
 
 
 @configclass
@@ -237,7 +300,20 @@ class TerminationsCfg:
     # (2) Collision with obstacles
     collision = DoneTerm(func=mdp.is_collision, params={"threshold": 1.0})
     # (3) Success
-    success_Term = DoneTerm(func=mdp.is_success, params={"threshold": 0.2})
+    success_Term = DoneTerm(func=mdp.is_success, params=success_params)
+
+
+@configclass
+class CommandsCfg:
+    """Command terms for the MDP."""
+
+    pose_command = mdp.UniformPose2dCommandCfg(
+        asset_name="robot",
+        simple_heading=False,
+        resampling_time_range=(100.0, 100.0),
+        debug_vis=True,
+        ranges=mdp.UniformPose2dCommandCfg.Ranges(pos_x=(-2.0, 2.0), pos_y=(-2.0, 2.0), heading=(-torch.pi, torch.pi)),
+    )
 
 
 ##
@@ -248,12 +324,13 @@ class TerminationsCfg:
 @configclass
 class TestEnvCfg(ManagerBasedRLEnvCfg):
     # Scene settings
-    scene: TestSceneCfg = TestSceneCfg(num_envs=4096, env_spacing=3.0)
+    scene: TestSceneCfg = TestSceneCfg(num_envs=2048, env_spacing=4.0)
     # Basic settings
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
     events: EventCfg = EventCfg()
     # MDP settings
+    commands: CommandsCfg = CommandsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
@@ -262,7 +339,7 @@ class TestEnvCfg(ManagerBasedRLEnvCfg):
         """Post initialization."""
         # general settings
         self.decimation = 5
-        self.episode_length_s = 8
+        self.episode_length_s = 20
         # viewer settings
         self.viewer.eye = (8.0, 0.0, 5.0)
         # simulation settings
