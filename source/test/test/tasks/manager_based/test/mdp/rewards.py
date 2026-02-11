@@ -12,6 +12,9 @@ import isaaclab.utils.math as math_utils
 from isaaclab.assets import Articulation, DeformableObject, RigidObject
 from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
 from isaaclab.envs import ManagerBasedEnv
+from isaaclab.sensors import RayCaster
+import omni.physx
+import carb
 
 
 if TYPE_CHECKING:
@@ -19,6 +22,100 @@ if TYPE_CHECKING:
 
 
 # --- Event Func ---
+def get_terrain_heights_usd(env, positions):
+    """
+    USD 메쉬 지형에 레이캐스팅을 수행하여 높이를 구합니다.
+    
+    Args:
+        env: 환경 객체 (사용되지 않으나 인터페이스 통일을 위해 유지)
+        positions: (N, 3) 텐서. 월드 좌표계의 (x, y, z) - z는 무시됨
+    Returns:
+        heights: (N,) 텐서. 바닥 높이
+    """
+    # 1. PhysX 쿼리 인터페이스 가져오기
+    qi = omni.physx.get_physx_scene_query_interface()
+    
+    # 2. 텐서 데이터를 CPU로 이동 (PhysX 쿼리는 보통 CPU 루프에서 호출)
+    # GPU 텐서라면 cpu().numpy()로 변환이 필요합니다.
+    pos_np = positions.cpu().numpy()
+    
+    heights = []
+    
+    # 3. 각 로봇의 위치에 대해 레이캐스팅 수행
+    # 월드 스캔 데이터이므로 높은 곳(예: 1000m)에서 아래로 쏘는 것이 안전합니다.
+    ray_start_height = 100.0 
+    ray_dist = 200.0 # 충분히 긴 거리
+    ray_dir = carb.Float3(0, 0, -1) # 아래쪽 방향
+    
+    for i in range(len(pos_np)):
+        x, y = pos_np[i][0], pos_np[i][1]
+        origin = carb.Float3(x, y, ray_start_height)
+        
+        # Raycast 수행 (가장 가까운 충돌 지점 찾기)
+        hit = qi.raycast_closest(origin, ray_dir, ray_dist)
+        
+        if hit["hit"]:
+            # 충돌한 지점의 Z 좌표 저장
+            heights.append(hit["position"][2])
+        else:
+            # 바닥을 못 찾았을 경우 (구멍 난 지형 등), 기본값 0.0 또는 안전한 높이 반환
+            heights.append(0.0) 
+
+    # 4. 결과를 다시 텐서로 변환하여 원래 디바이스로 보냄
+    return torch.tensor(heights, device=positions.device, dtype=positions.dtype)
+
+
+def reset_root_state_uniform_terrain(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor,
+    pose_range: dict[str, tuple[float, float]],
+    velocity_range: dict[str, tuple[float, float]],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+):
+    """Reset the asset root state to a random position and velocity uniformly within the given ranges.
+
+    This function randomizes the root position and velocity of the asset.
+
+    * It samples the root position from the given ranges and adds them to the default root position, before setting
+      them into the physics simulation.
+    * It samples the root orientation from the given ranges and sets them into the physics simulation.
+    * It samples the root velocity from the given ranges and sets them into the physics simulation.
+
+    The function takes a dictionary of pose and velocity ranges for each axis and rotation. The keys of the
+    dictionary are ``x``, ``y``, ``z``, ``roll``, ``pitch``, and ``yaw``. The values are tuples of the form
+    ``(min, max)``. If the dictionary does not contain a key, the position or velocity is set to zero for that axis.
+    """
+    # extract the used quantities (to enable type-hinting)
+    asset: RigidObject | Articulation = env.scene[asset_cfg.name]
+    # get default root state
+    root_states = asset.data.default_root_state[env_ids].clone()
+
+    # poses
+    range_list = [pose_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z", "roll", "pitch", "yaw"]]
+    ranges = torch.tensor(range_list, device=asset.device)
+    rand_samples = math_utils.sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=asset.device)
+
+    positions = root_states[:, 0:3] + env.scene.env_origins[env_ids] + rand_samples[:, 0:3]
+
+    terrain_heights = get_terrain_heights_usd(env, positions[:, :2])
+    positions[:, 2] = positions[:, 2] + terrain_heights
+
+    orientations_delta = math_utils.quat_from_euler_xyz(rand_samples[:, 3], rand_samples[:, 4], rand_samples[:, 5])
+    orientations = math_utils.quat_mul(root_states[:, 3:7], orientations_delta)
+    # velocities
+    range_list = [velocity_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z", "roll", "pitch", "yaw"]]
+    ranges = torch.tensor(range_list, device=asset.device)
+    rand_samples = math_utils.sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=asset.device)
+
+    velocities = root_states[:, 7:13] + rand_samples
+
+    
+
+    # set into the physics simulation
+    asset.write_root_pose_to_sim(torch.cat([positions, orientations], dim=-1), env_ids=env_ids)
+    asset.write_root_velocity_to_sim(velocities, env_ids=env_ids)
+
+
 def reset_root_state_uniform_obstacle(
     env: ManagerBasedEnv,
     env_ids: torch.Tensor,
@@ -45,7 +142,7 @@ def reset_root_state_uniform_obstacle(
     root_states = asset.data.default_root_state[env_ids].clone()
 
     # Obstacle On/Off
-    is_active = (torch.rand(len(env_ids), device=env.device) > 0.5).unsqueeze(1)
+    is_active = (torch.rand(len(env_ids), device=env.device) > 2.0).unsqueeze(1)
     on_pos = torch.tensor([0.0, 0.0, 0.0], device=env.device)
     off_pos = torch.tensor([0.0, 0.0, -5.0], device=env.device)
     toggle_samples = torch.where(is_active, on_pos, off_pos)
@@ -158,10 +255,16 @@ def reset_root_state_uniform_avoid(
 
 
 def is_collision(env: ManagerBasedRLEnv, threshold: float = 1.0) -> torch.Tensor:
-    """Check if the robot is in collision with any obstacle."""
-    contact_matrix = env.scene.sensors["contact_sensor"].data.force_matrix_w
-    force_magnitudes = torch.norm(contact_matrix, dim=-1)
-    return torch.any(torch.any(force_magnitudes > threshold, dim=2), dim=1)
+    """Check if the robot is in collision with anything."""
+    base_contact = env.scene.sensors["contact_sensor_base"].data.net_forces_w
+    rocker_l_contact = env.scene.sensors["contact_sensor_rocker_l"].data.net_forces_w
+    rocker_r_contact = env.scene.sensors["contact_sensor_rocker_r"].data.net_forces_w
+
+    base_hit = torch.any(torch.any(torch.norm(base_contact, dim=-1) > threshold, dim=2), dim=1)
+    rocker_l_hit = torch.any(torch.any(torch.norm(rocker_l_contact, dim=-1) > threshold, dim=2), dim=1)
+    rocker_r_hit = torch.any(torch.any(torch.norm(rocker_r_contact, dim=-1) > threshold, dim=2), dim=1)
+
+    return base_hit | rocker_l_hit | rocker_r_hit
 
 
 def is_success(env: ManagerBasedRLEnv, command_name: str, threshold: float, heading_threshold: float = 0.1, vel_threshold: float = 1.0) -> torch.Tensor:
@@ -305,6 +408,17 @@ def occupancy_grid_map_obs(env: ManagerBasedRLEnv) -> torch.Tensor:
     return occupancy_map * 2.0 - 1.0
 
 
+def rover_height_scan(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg, offset: float = 0.0) -> torch.Tensor:
+    """Height scan from the given sensor w.r.t. the sensor's frame.
+
+    The provided offset (Defaults to 0.5) is subtracted from the returned values.
+    """
+    # extract the used quantities (to enable type-hinting)
+    sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
+    # height scan: height = sensor_height - hit_point_z - offset
+    return torch.nan_to_num(sensor.data.pos_w[:, 2].unsqueeze(1) - sensor.data.ray_hits_w[..., 2] - offset, nan=sensor.cfg.max_distance - offset, neginf = sensor.cfg.max_distance / 2.0 - offset)
+
+
 # --- Reward Func ---
 def angle_to_goal_reward(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """
@@ -318,7 +432,7 @@ def angle_to_goal_reward(env: ManagerBasedRLEnv, command_name: str) -> torch.Ten
     distance = torch.norm(target_vector_b, p=2, dim=-1)
     angle_b = env.command_manager.get_command(command_name)[:, 3]
 
-    angle_reward = torch.exp(-3.0 * distance) * torch.exp(-3.0 * torch.abs(angle_b))
+    angle_reward = torch.exp(-1.0 * distance) * torch.exp(-1.0 * torch.abs(angle_b))
 
     # Return the cosine of the angle, normalized by the maximum episode length.
     return angle_reward
@@ -362,8 +476,6 @@ def stopping_reward(env: ManagerBasedRLEnv, command_name: str, threshold: float 
     return torch.where(distance < threshold, stop_rew, torch.zeros_like(distance))
 
 
-
-
 class progress_reward(ManagerTermBase):
     """Reward for making progress towards the target."""
 
@@ -377,6 +489,7 @@ class progress_reward(ManagerTermBase):
     def reset(self, env_ids: torch.Tensor):
         target = self._env.command_manager.get_command("pose_command")
         to_target_pos = target[env_ids, :3]
+        to_target_pos[:, 2] = 0.0
         # reward terms
         self.potentials[env_ids] = -torch.norm(to_target_pos, p=2, dim=-1) / self._env.step_dt
         self.prev_potentials[env_ids] = self.potentials[env_ids]

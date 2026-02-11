@@ -13,6 +13,7 @@ class PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 128
     max_iterations = 5000
     save_interval = 50
+    clip_actions = 1.0
     experiment_name = "cartpole_direct"
     policy = RslRlPpoActorCriticCfg(
         init_noise_std=1.0,
