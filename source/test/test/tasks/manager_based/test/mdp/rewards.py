@@ -42,8 +42,8 @@ def get_terrain_heights_usd(env, positions):
     heights = []
     
     # 3. 각 로봇의 위치에 대해 레이캐스팅 수행
-    # 월드 스캔 데이터이므로 높은 곳(예: 1000m)에서 아래로 쏘는 것이 안전합니다.
-    ray_start_height = 100.0 
+    # 월드 스캔 데이터이므로 높은 곳(예: 100m)에서 아래로 쏘는 것이 안전합니다.
+    ray_start_height = 100.0
     ray_dist = 200.0 # 충분히 긴 거리
     ray_dir = carb.Float3(0, 0, -1) # 아래쪽 방향
     
@@ -98,7 +98,7 @@ def reset_root_state_uniform_terrain(
     positions = root_states[:, 0:3] + env.scene.env_origins[env_ids] + rand_samples[:, 0:3]
 
     terrain_heights = get_terrain_heights_usd(env, positions[:, :2])
-    positions[:, 2] = positions[:, 2] + terrain_heights
+    positions[:, 2] = root_states[:, 2] + env.scene.env_origins[env_ids, 2] + terrain_heights
 
     orientations_delta = math_utils.quat_from_euler_xyz(rand_samples[:, 3], rand_samples[:, 4], rand_samples[:, 5])
     orientations = math_utils.quat_mul(root_states[:, 3:7], orientations_delta)
@@ -108,8 +108,6 @@ def reset_root_state_uniform_terrain(
     rand_samples = math_utils.sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=asset.device)
 
     velocities = root_states[:, 7:13] + rand_samples
-
-    
 
     # set into the physics simulation
     asset.write_root_pose_to_sim(torch.cat([positions, orientations], dim=-1), env_ids=env_ids)
@@ -474,6 +472,13 @@ def stopping_reward(env: ManagerBasedRLEnv, command_name: str, threshold: float 
     stop_rew = torch.exp(-0.5 * vel_norm)
     
     return torch.where(distance < threshold, stop_rew, torch.zeros_like(distance))
+
+
+def rover_power_consumption(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+        # extract the used quantities (to enable type-hinting)
+        asset: Articulation = env.scene[asset_cfg.name]
+        # return power = torque * velocity (here actions: joint torques)
+        return torch.sum(torch.abs(env.action_manager.action * asset.data.joint_vel[:, asset_cfg.joint_ids]), dim=-1)
 
 
 class progress_reward(ManagerTermBase):
